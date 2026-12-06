@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: code-transformer-agent
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    async:
+      request-timeout: 1800000
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${LANGFUSE_OTLP_ENDPOINT:http://langfuse-langfuse-web-1:3000/api/public/otel/v1/traces}
+      headers:
+        Authorization: "${LANGFUSE_AUTH_HEADER:}"
+
+agent:
+  policy:
+    language: java
+    source-roots:
+      - src/main/java
+      - src/test/java
+    ignore-dirs:
+      - .git
+      - target
+      - build
+      - .idea
+    ignore-files:
+      - .DS_Store
+    context-manifests:
+      - pom.xml
+      - build.gradle
+  llm:
+    bifrost-base-url: ${BIFROST_BASE_URL:http://mcp-bifrost-gateway:8080/v1}
+    tiers:
+      edge: ollama/qwen2.5-coder3b-8k:latest
+      heavy: ollama/qwen2.5-coder:7b
+      frontier: ollama/qwen2.5-coder:7b

@@ -1,0 +1,34 @@
+services:
+  code-transformer-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ast-code-transformer-agent
+    user: "0:0"
+    ports:
+      - "8086:8080"
+    environment:
+      BIFROST_BASE_URL: "http://mcp-bifrost-gateway:8080/v1"
+      LANGFUSE_OTLP_ENDPOINT: "http://host.docker.internal:3000/api/public/otel/v1/traces"
+      LANGFUSE_AUTH_HEADER: "Basic cGstbGYtZmI3NTEwZDEtYzk0Ny00MWY2LTkxZTEtZjhlMWI1ZWUwZjI4OnNrLWxmLTQ2YjNhNmMxLWNjMzAtNGFlZC1hYTU5LWNiMzczNjAyMTE1Nw=="
+      SPRING_THREADS_VIRTUAL_ENABLED: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - mcp_default
+      - aiops-governance-orchestrator_default
+    volumes:
+      - ./target-repos:/repos
+      - C:/Users/htota/mcp/spring-di-refactor-slice:/repos/spring-di-refactor-slice
+      - maven-cache:/root/.m2
+    restart: unless-stopped
+
+networks:
+  mcp_default:
+    external: true
+  aiops-governance-orchestrator_default:
+    external: true
+
+volumes:
+  maven-cache:
