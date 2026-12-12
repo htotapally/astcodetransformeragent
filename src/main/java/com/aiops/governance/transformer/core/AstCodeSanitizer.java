@@ -11,10 +11,8 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -27,11 +25,28 @@ public class AstCodeSanitizer {
 
     public record SanitizeResult(boolean valid, String code, String error) {}
 
+    private final CanonicalImportRegistry importRegistry;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AstCodeSanitizer(CanonicalImportRegistry importRegistry) {
+        this.importRegistry = importRegistry;
+    }
+
+    public AstCodeSanitizer() {
+        this(new CanonicalImportRegistry(Map.of(
+            "Logger", "org.slf4j.Logger",
+            "LoggerFactory", "org.slf4j.LoggerFactory"
+        )));
+    }
+    
     @Observed(name = "ast.sanitizer", contextualName = "ast-code-sanitizer")
     public SanitizeResult validateAndSanitize(String rawResponse, String relativeFilePath, Path repoPath) {
         String extracted = extractCodeBlock(rawResponse);
         if (extracted.isBlank()) {
             return new SanitizeResult(false, null, "LLM response contained no code block or empty output.");
+        }
+        if (relativeFilePath != null && relativeFilePath.toLowerCase().endsWith(".cs")) {
+            return validateCSharp(extracted);
         }
         try {
             ParseResult<CompilationUnit> parseResult = javaParser.parse(extracted);
@@ -50,6 +65,8 @@ public class AstCodeSanitizer {
             	promoteAndDeduplicateNestedTypes(cu, repoPath);
                 healProjectImports(cu, repoPath);
             }
+            ImportGuardrailHealer.normalizeAndDeduplicate(cu, importRegistry.getCanonicalTypes());
+
             return new SanitizeResult(true, cu.toString(), null);
         } catch (Exception e) {
             return new SanitizeResult(false, null, "JavaParser AST syntax error: " + e.getMessage());
@@ -94,42 +111,8 @@ public class AstCodeSanitizer {
     }
 
     private void healCommonImports(CompilationUnit cu) {
-        String code = cu.toString();
-        Map<String, String> commonTypes = Map.ofEntries(
-                // Java standard library
-                Map.entry("Objects", "java.util.Objects"),
-                Map.entry("List", "java.util.List"),
-                Map.entry("ArrayList", "java.util.ArrayList"),
-                Map.entry("Map", "java.util.Map"),
-                Map.entry("HashMap", "java.util.HashMap"),
-                Map.entry("Set", "java.util.Set"),
-                Map.entry("Optional", "java.util.Optional"),
-                Map.entry("UUID", "java.util.UUID"),
-                Map.entry("SQLException", "java.sql.SQLException"),
-                Map.entry("Connection", "java.sql.Connection"),
-                Map.entry("DriverManager", "java.sql.DriverManager"),
-                Map.entry("PreparedStatement", "java.sql.PreparedStatement"),
-                Map.entry("ResultSet", "java.sql.ResultSet"),
-                // Spring Framework
-                Map.entry("Service", "org.springframework.stereotype.Service"),
-                Map.entry("Repository", "org.springframework.stereotype.Repository"),
-                Map.entry("Component", "org.springframework.stereotype.Component"),
-                Map.entry("Value", "org.springframework.beans.factory.annotation.Value"),
-                Map.entry("Autowired", "org.springframework.beans.factory.annotation.Autowired"),
-                // SLF4J
-                Map.entry("Logger", "org.slf4j.Logger"),
-                Map.entry("LoggerFactory", "org.slf4j.LoggerFactory"),
-                // JUnit 5 & Mockito
-                Map.entry("Test", "org.junit.jupiter.api.Test"),
-                Map.entry("BeforeEach", "org.junit.jupiter.api.BeforeEach"),
-                Map.entry("ExtendWith", "org.junit.jupiter.api.extension.ExtendWith"),
-                Map.entry("Mock", "org.mockito.Mock"),
-                Map.entry("InjectMocks", "org.mockito.InjectMocks"),
-                Map.entry("MockitoExtension", "org.mockito.junit.jupiter.MockitoExtension")
-        );
-        addMissingImports(cu, code, commonTypes);
+        addMissingImports(cu, cu.toString(), importRegistry.getCanonicalTypes());
     }
-
 
     private void healProjectImports(CompilationUnit cu, Path repoPath) {
         Path mainJava = repoPath.resolve("src/main/java");
@@ -233,4 +216,51 @@ public class AstCodeSanitizer {
         }
     }
 
+
+    private SanitizeResult validateCSharp(String code) {
+        if (code.contains("<<<<<<< ") || code.contains(">>>>>>> ")) {
+            return new SanitizeResult(false, null, "C# output contains unresolved git merge conflict markers.");
+        }
+        if (code.matches("(?s).*//\\s*\\.\\.\\.\\s*(rest|existing|unchanged|omitted).*")) {
+            return new SanitizeResult(false, null, "C# output contains truncated placeholder comments instead of complete code.");
+        }
+        int braces = 0, parens = 0, brackets = 0;
+        boolean inLineComment = false, inBlockComment = false, inString = false, inChar = false, inVerbatim = false;
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            char next = (i + 1 < code.length()) ? code.charAt(i + 1) : '\0';
+            if (inLineComment) { if (c == '\n') inLineComment = false; continue; }
+            if (inBlockComment) { if (c == '*' && next == '/') { inBlockComment = false; i++; } continue; }
+            if (inVerbatim) {
+                if (c == '"' && next == '"') { i++; continue; }
+                if (c == '"') inVerbatim = false;
+                continue;
+            }
+            if (inString) {
+                if (c == '\\') { i++; continue; }
+                if (c == '"') inString = false;
+                continue;
+            }
+            if (inChar) {
+                if (c == '\\') { i++; continue; }
+                if (c == '\'') inChar = false;
+                continue;
+            }
+            if (c == '/' && next == '/') { inLineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { inBlockComment = true; i++; continue; }
+            if (c == '@' && next == '"') { inVerbatim = true; i++; continue; }
+            if (c == '"') { inString = true; continue; }
+            if (c == '\'') { inChar = true; continue; }
+            if (c == '{') braces++;
+            else if (c == '}') { if (--braces < 0) return new SanitizeResult(false, null, "C# syntax error: unmatched closing '}'"); }
+            else if (c == '(') parens++;
+            else if (c == ')') { if (--parens < 0) return new SanitizeResult(false, null, "C# syntax error: unmatched closing ')'"); }
+            else if (c == '[') brackets++;
+            else if (c == ']') { if (--brackets < 0) return new SanitizeResult(false, null, "C# syntax error: unmatched closing ']'"); }
+        }
+        if (braces != 0 || parens != 0 || brackets != 0) {
+            return new SanitizeResult(false, null, String.format("C# syntax error: unbalanced delimiters (braces=%d, parens=%d, brackets=%d)", braces, parens, brackets));
+        }
+        return new SanitizeResult(true, code, null);
+    }
 }

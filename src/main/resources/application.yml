@@ -7,6 +7,18 @@ spring:
   mvc:
     async:
       request-timeout: 1800000
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://host.docker.internal:5433/microservice_metrics}
+    username: ${SPRING_DATASOURCE_USERNAME:metrics_writer}
+    password: ${SPRING_DATASOURCE_PASSWORD:writer_pass}
+
+aiops:
+  build-verifier:
+    url: ${BUILD_VERIFIER_URL:http://mcp-bifrost-gateway:8080/mcp/buildverifier}
+  sanitizer:
+    profile: ${SANITIZER_PROFILE:default}
+    groups: ${SANITIZER_GROUPS:}
+    cache-ttl-seconds: ${SANITIZER_CACHE_TTL_SECONDS:300}
 
 management:
   tracing:
@@ -38,5 +50,5 @@ agent:
     bifrost-base-url: ${BIFROST_BASE_URL:http://mcp-bifrost-gateway:8080/v1}
     tiers:
       edge: ollama/qwen2.5-coder3b-8k:latest
-      heavy: ollama/qwen2.5-coder:7b
-      frontier: ollama/qwen2.5-coder:7b
+      heavy: ollama/qwen2.5-coder-7b-cpu:latest
+      frontier: ollama/qwen2.5-coder-7b-cpu:latest

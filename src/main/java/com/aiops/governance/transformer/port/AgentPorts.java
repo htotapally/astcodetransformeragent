@@ -14,8 +14,4 @@ public final class AgentPorts {
     public interface KnowledgeRetrieverAgent {
         CompletableFuture<KnowledgeResult> retrieve(KnowledgeQuery query);
     }
-
-    public interface BuildVerificationAgent {
-        CompletableFuture<VerificationReport> run(VerificationRequest request);
-    }
 }

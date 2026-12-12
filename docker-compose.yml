@@ -9,7 +9,7 @@ services:
       - "8086:8080"
     environment:
       BIFROST_BASE_URL: "http://mcp-bifrost-gateway:8080/v1"
-      LANGFUSE_OTLP_ENDPOINT: "http://host.docker.internal:3000/api/public/otel/v1/traces"
+      LANGFUSE_OTLP_ENDPOINT: "http://docker.internal"
       LANGFUSE_AUTH_HEADER: "Basic cGstbGYtZmI3NTEwZDEtYzk0Ny00MWY2LTkxZTEtZjhlMWI1ZWUwZjI4OnNrLWxmLTQ2YjNhNmMxLWNjMzAtNGFlZC1hYTU5LWNiMzczNjAyMTE1Nw=="
       SPRING_THREADS_VIRTUAL_ENABLED: "true"
     extra_hosts:
@@ -20,6 +20,8 @@ services:
       - aiops-governance-orchestrator_default
     volumes:
       - ./target-repos:/repos
+      - C:/Users/htota/mcp:/workspaces
+      - C:/Users/htota/source/repos:/workspaces/source-repos
       - C:/Users/htota/mcp/spring-di-refactor-slice:/repos/spring-di-refactor-slice
       - maven-cache:/root/.m2
     restart: unless-stopped

@@ -1,5 +1,6 @@
 package com.aiops.governance.transformer.core;
 
+import com.aiops.governance.transformer.guardrail.PreCompileArchAstGuardrail;
 import com.aiops.governance.transformer.model.AgentContracts.RefactorPolicy;
 import com.aiops.governance.transformer.port.AgentPorts.TieredLLMRouter;
 import io.micrometer.observation.annotation.Observed;
@@ -63,15 +64,23 @@ public class TargetFileGenerator {
         String currentCode = Files.exists(targetPath) ? contextCollector.readUtf8Safe(targetPath) : "";
         String currentSection = currentCode.isEmpty() ? "" : "Current content of " + targetRel + ":\n" + currentCode + "\n\n";
 
+        boolean isCSharp = targetRel != null && targetRel.toLowerCase().endsWith(".cs");
+        String langLabel = isCSharp ? "C# / .NET 10" : policy.language();
+        String fenceLang = isCSharp ? "csharp" : policy.language();
+        String fence = "`".repeat(3);
+        String typeRule = (isCSharp && "Program".equalsIgnoreCase(expectedType))
+                ? "top-level statements Program.cs"
+                : "top-level public type MUST match filename '" + expectedType + "'";
+
         return String.format(
                 "You are a principal %s software architect.\n" +
-                "Target file: %s (top-level public type MUST match filename '%s')\n\n" +
+                "Target file: %s (%s)\n\n" +
                 "Context files:\n%s\n\n%sTask:\n%s\n\n" +
-                "CRITICAL: Output ONLY a single fenced ```%s code block containing the complete, compilable file for %s " +
-                "(replacing its previous contents entirely—never duplicate declarations). No explanations.",
-                policy.language(), targetRel, expectedType,
+                "CRITICAL: Output ONLY a single fenced %s%s code block containing the complete, compilable file for %s " +
+                "(replacing its previous contents entirely—never duplicate declarations or omit existing code). No explanations.",
+                langLabel, targetRel, typeRule,
                 String.join("\n\n", ctxBlocks), currentSection, instructions,
-                policy.language(), targetRel
+                fence, fenceLang, targetRel
         );
     }
 
@@ -82,9 +91,20 @@ public class TargetFileGenerator {
             log.warn("[WARN] Invalid AST or missing block for {} via {}: {}", targetRel, tier, result.error());
             throw new IllegalStateException("AST validation failed for " + targetRel + ": " + result.error());
         }
+
+        PreCompileArchAstGuardrail.GuardrailOutcome outcome =
+                PreCompileArchAstGuardrail.sanitizeAndValidate(repoPath, targetRel, result.code());
+
+        if (!outcome.violations().isEmpty()) {
+            String violationReport = String.join("\n", outcome.violations());
+            log.warn("[PRE-ARCH-BLOCK] {} blocked before disk write via {} ({} violations):\n{}",
+                    targetRel, tier, outcome.violations().size(), violationReport);
+            throw new IllegalStateException("Pre-compile ArchUnit AST violations in " + targetRel + ":\n" + violationReport);
+        }
+
         try {
-            Files.writeString(targetPath, result.code(), StandardCharsets.UTF_8);
-            log.info("[WROTE-AST] {} ({} lines) via {}", targetRel, result.code().lines().count(), tier);
+            Files.writeString(targetPath, outcome.repairedCode(), StandardCharsets.UTF_8);
+            log.info("[WROTE-AST] {} ({} lines) via {}", targetRel, outcome.repairedCode().lines().count(), tier);
         } catch (IOException e) {
             throw new RuntimeException("Failed writing " + targetRel, e);
         }

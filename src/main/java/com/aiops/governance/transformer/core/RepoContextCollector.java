@@ -20,7 +20,7 @@ import java.util.stream.Stream;
 @Component
 public class RepoContextCollector {
     private static final Logger log = LoggerFactory.getLogger(RepoContextCollector.class);
-    private static final int MAX_CONTEXT_CHARS = 4500;
+    private static final int MAX_CONTEXT_CHARS = 8000;
 
     private final RefactorPolicy policy;
     private final KnowledgeRetrieverAgent retriever;
@@ -42,8 +42,9 @@ public class RepoContextCollector {
                 : CompletableFuture.completedFuture(loadLocalConventions(repoPath));
 
         return baseFuture.thenApply(ragBlocks -> {
-            List<String> blocks = new ArrayList<>(ragBlocks);
+            List<String> blocks = new ArrayList<>();
             appendRelevantMainSources(repoPath, targetRel, instructions, blocks);
+            blocks.addAll(ragBlocks);
             return enforceCharBudget(blocks, MAX_CONTEXT_CHARS);
         });
     }
